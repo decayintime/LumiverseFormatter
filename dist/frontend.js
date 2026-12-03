@@ -288,19 +288,24 @@ export function setup(ctx) {
     } catch { /* ignore, try again next tick */ }
   }, 2500);
 
-  /* ---- settings tab ---- */
-  let tab = null;
-  try {
-    tab = ctx.ui.registerDrawerTab({ id: 'rpfmt', title: 'RP Formatter', shortName: 'Format', headerTitle: 'RP Formatter & Autoclose',
-      description: 'Narration / dialogue formatting and auto-close', keywords: ['format', 'asterisk', 'quotes', 'autoclose', 'narration'], iconSvg: ICON });
-    const root = tab.root;
-    const css = document.createElement('style');
-    css.textContent = `.rpf{padding:12px;display:flex;flex-direction:column;gap:6px;color:var(--lumiverse-text,#eee);font-size:14px}
+  /* ---- settings sheet, opened from the composer's action menu ---- */
+  const LABEL = 'Formatter Settings';
+  const css = document.createElement('style');
+  css.textContent = `.rpf-back{position:fixed;inset:0;z-index:2147483100;background:rgba(0,0,0,.45);display:none}
+.rpf-sheet{position:fixed;left:8px;right:8px;bottom:8px;max-height:80vh;max-height:80dvh;display:flex;flex-direction:column;border-radius:14px;background:var(--lumiverse-bg,#1a1a1c);border:1px solid var(--lumiverse-border,#444);color:var(--lumiverse-text,#eee);overflow:hidden;box-sizing:border-box}
+.rpf-head{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;font-weight:600;font-size:16px}
+.rpf-head button{width:36px;height:36px;border-radius:10px;border:1px solid var(--lumiverse-border,#444);background:var(--lumiverse-fill-subtle,#222);color:inherit;font-size:16px;cursor:pointer}
+.rpf-body{overflow-y:auto;overscroll-behavior:contain;min-height:0}
+.rpf{padding:0 12px 12px;display:flex;flex-direction:column;gap:6px;color:var(--lumiverse-text,#eee);font-size:14px}
 .rpf label{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px;border:1px solid var(--lumiverse-border,#444);border-radius:10px;background:var(--lumiverse-fill-subtle,#222)}
 .rpf small{display:block;color:var(--lumiverse-text-muted,#aaa);font-size:12px;margin-top:2px}
 .rpf input[type=checkbox]{width:20px;height:20px;flex:none}
 .rpf select,.rpf input[type=text]{font:inherit;font-size:16px;padding:8px;border-radius:8px;border:1px solid var(--lumiverse-border,#444);background:var(--lumiverse-bg,#1a1a1c);color:inherit;max-width:55%}
 .rpf button{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--lumiverse-border,#444);background:var(--lumiverse-fill-subtle,#222);color:inherit;cursor:pointer}`;
+  document.head.append(css);
+
+  let back = null, openedAt = 0;
+  function buildBox() {
     const box = document.createElement('div'); box.className = 'rpf';
     const row = (title, hint, control) => { const l = document.createElement('label'); const d = document.createElement('div'); d.textContent = title; if (hint) { const sm = document.createElement('small'); sm.textContent = hint; d.append(sm); } l.append(d, control); box.append(l); };
     const sw = key => { const i = document.createElement('input'); i.type = 'checkbox'; i.checked = !!S[key]; i.onchange = () => { S[key] = i.checked; saveSettings(S); }; return i; };
@@ -320,8 +325,47 @@ export function setup(ctx) {
     row('Extra non-English words', 'Comma separated, always treated as dialogue.', ex);
     const b1 = document.createElement('button'); b1.textContent = 'Format last message'; b1.onclick = () => formatLast(true);
     const b2 = document.createElement('button'); b2.textContent = 'Format text in the composer now'; b2.onclick = () => toast(formatComposer() ? 'Composer formatted.' : 'Nothing to change.');
-    box.append(b1, b2); root.append(css, box);
-  } catch (e) { console.warn('[RPFormatter] settings tab failed', e); }
+    box.append(b1, b2);
+    return box;
+  }
+  function closeSettings() { if (back) back.style.display = 'none'; }
+  function openSettings() {
+    if (back && back.style.display === 'block') return;
+    openedAt = Date.now();
+    if (!back) {
+      back = document.createElement('div'); back.className = 'rpf-back';
+      back.addEventListener('click', e => { if (e.target === back && Date.now() - openedAt > 450) closeSettings(); });
+      const sheet = document.createElement('div'); sheet.className = 'rpf-sheet';
+      const head = document.createElement('div'); head.className = 'rpf-head'; head.append('RP Formatter & Autoclose');
+      const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.onclick = closeSettings; head.append(x);
+      const body = document.createElement('div'); body.className = 'rpf-body'; body.append(buildBox());
+      sheet.append(head, body); back.append(sheet); document.body.append(back);
+    }
+    back.style.display = 'block';
+  }
+
+  let action = null, tab = null;
+  const H = {}; for (const k of ['onClick', 'onTrigger', 'onSelect', 'handler', 'run', 'onPress', 'onAction', 'action', 'callback', 'execute', 'onActivate', 'onInvoke']) H[k] = openSettings;
+  try {
+    action = ctx.ui.registerInputBarAction({ id: 'rp-formatter-settings', label: LABEL, title: LABEL, name: LABEL, description: 'Narration, dialogue and auto-close',
+      tooltip: LABEL, iconSvg: ICON, icon: ICON, ...H }) || true;
+  } catch { action = null; }
+  if (!action) { // backup if the menu entry can't be registered
+    try {
+      tab = ctx.ui.registerDrawerTab({ id: 'rpfmt', title: 'RP Formatter', shortName: 'Format', headerTitle: 'RP Formatter & Autoclose', description: 'Formatting settings', keywords: ['format', 'autoclose'], iconSvg: ICON });
+      const open = document.createElement('button'); open.textContent = 'Open settings'; open.onclick = openSettings; open.style.cssText = 'margin:14px;padding:12px;width:calc(100% - 28px)'; tab.root.append(open);
+    } catch { tab = null; }
+  }
+  // Safety net: if the menu item's own handler doesn't fire, catch the tap on its label.
+  const onMenuClick = e => {
+    let n = e.target;
+    for (let i = 0; i < 6 && n && n !== document.body; i++, n = n.parentElement) {
+      if (n.closest && n.closest('.rpf-back')) return;
+      const t = (n.textContent || '').trim();
+      if (t.startsWith(LABEL) && t.length < LABEL.length + 80) { setTimeout(openSettings, 60); return; }
+    }
+  };
+  document.addEventListener('click', onMenuClick, true);
 
   console.log('[RPFormatter] loaded');
   return () => {
@@ -329,6 +373,9 @@ export function setup(ctx) {
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('click', onClick, true);
     clearInterval(poll);
+    document.removeEventListener('click', onMenuClick, true);
+    try { action && action.destroy && action.destroy(); } catch { /* ignore */ }
     try { tab && tab.destroy(); } catch { /* ignore */ }
+    if (back) back.remove(); css.remove();
   };
 }
