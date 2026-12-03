@@ -248,8 +248,17 @@ export function setup(ctx) {
   async function replaceMessage(id, content) {
     const chat = await ctx.getActiveChat();
     const chatId = chat?.id ?? chat?.chatId ?? chat;
-    try { await ctx.chats.updateMessage(chatId, id, { content }); return true; }
-    catch { await ctx.chats.updateMessage(chatId, id, content); return true; }
+    const attempt = async () => {
+      try { await ctx.chats.updateMessage(chatId, id, { content }); }
+      catch (e) { if (/PERMISSION_DENIED/.test(String(e?.message || e))) throw e; await ctx.chats.updateMessage(chatId, id, content); }
+    };
+    try { await attempt(); }
+    catch (e) {
+      if (!/PERMISSION_DENIED/.test(String(e?.message || e))) throw e;
+      try { await ctx.permissions.request(['chats']); } catch { await ctx.permissions.request('chats'); } // ask the user to grant it
+      await attempt();
+    }
+    return true;
   }
   async function formatLast(force) {
     try {
