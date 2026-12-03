@@ -1,0 +1,10 @@
+{
+  "version": "0.1.0",
+  "name": "RP Formatter & Autoclose",
+  "identifier": "rp_formatter_autoclose",
+  "author": "Decayintime",
+  "github": "https://github.com/decayintime/LumiverseFormatter",
+  "description": "Auto-wraps narration in *asterisks* and dialogue in \"quotes\", plus smart auto-close for * ** *** ~~ ` \" ' ( [ { {{.",
+  "permissions": [],
+  "entry_frontend": "dist/frontend.js"
+}
