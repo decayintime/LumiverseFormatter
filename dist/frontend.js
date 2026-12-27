@@ -43,6 +43,37 @@ export function planBackspace(v, s, e) {
   return o in OPEN && v[s] === OPEN[o] ? { from: s - 1, to: s + 1, text: '', caret: s - 1 } : null;
 }
 
+// Given the box before a keystroke and its value after, return the fixed-up edit (or null).
+export function afterInput(pre, now) {
+  const { v, s, e } = pre;
+  const head = v.slice(0, s), tail = v.slice(e);
+  let p = null;
+  if (now.length === head.length + 1 + tail.length && now.startsWith(head) && now.endsWith(tail)) p = plan(v, s, e, now[s]);
+  else if (s === e && now === v.slice(0, s - 1) + v.slice(s)) p = planBackspace(v, s, e);
+  if (!p) return null;
+  return { value: v.slice(0, p.from) + p.text + v.slice(p.to), start: p.selStart ?? p.caret, end: p.selEnd ?? p.caret };
+}
+
+/* ======================= CONTRACTIONS (pure logic) ======================= */
+const NEXT = "(?=[ \\t]+\\p{L})"; // never contract at the end of a clause: "Yes, I am."
+const NOT_AFTER = "(?<!\\b(?:who|what|where|how|than|as)[ \\t])"; // "who I am to you"
+const rule = (a, b, out, next = NEXT, before = NOT_AFTER) => [new RegExp(`${before}(?<![\\p{L}'’])(${a})[ \\t]+(?:${b})(?![\\p{L}'’])${next}`, 'giu'), out];
+const RULES = [
+  rule('I', 'am', "'m"),
+  rule('you|we|they', 'are', "'re"),
+  rule('he|she|it|that|there|what|who|where|here', 'is', "'s"),
+  rule('I|you|he|she|it|we|they|that', 'will', "'ll"),
+  rule('I|you|we|they', 'have', "'ve", '(?=[ \\t]+(?:been|got|never|seen|had|done)\\b)'),
+  rule('do|does|did|is|are|was|were|has|have|had|would|could|should', 'not', "n't", '', ''),
+];
+function contractPlain(t) {
+  t = t.replace(/\b(c)annot\b/gi, "$1an't").replace(/\b(c)an not\b/gi, "$1an't").replace(/\b(w)ill not\b/gi, "$1on't");
+  for (const [re, suf] of RULES) t = t.replace(re, (m, a) => a + suf);
+  return t;
+}
+const KEEP = /(`[^`\n]*`|<[^>\n]+>|https?:\/\/[^\s)]+|\(\([^\n]*?\)\)|\[[^\]\n]*\]|\{\{[\s\S]*?\}\})/g;
+export const contract = text => regions(text).map(ch => ch.prot ? ch.t : ch.t.split(KEEP).map((x, i) => i % 2 ? x : contractPlain(x)).join('')).join('');
+
 /* ======================= FORMATTER (pure logic) ======================= */
 const P1 = new Set(['i', 'me', 'my', 'mine', 'myself', 'we', 'us', 'our', 'ours', 'ourselves', "let's", 'lets']);
 const P2 = new Set(['you', 'your', 'yours', 'yourself', 'yourselves', 'ya', "y'all", 'yall']);
@@ -62,7 +93,7 @@ const INLINE = new RegExp([
 ].join('|'), 'gu');
 const LINE_SKIP = /^\s*(#{1,6}\s|>|\||-{3,}|={3,}|[-+*]\s|\d+[.)]\s|\[.*\]\s*$)/;
 
-export const DEFAULTS = { enabled: true, formatMine: true, formatChar: false, wrapNarration: true, wrapDialogue: true, autoClose: true, perspective: 'third', splitSaid: true, extraWords: '' };
+export const DEFAULTS = { enabled: true, formatMine: true, formatChar: false, wrapNarration: true, wrapDialogue: true, autoClose: true, perspective: 'third', splitSaid: true, contractions: false, extraWords: '' };
 
 function regions(text) {
   const spans = [];
@@ -168,8 +199,9 @@ export function formatText(text, userCfg) {
   const cfg = { ...DEFAULTS, ...userCfg };
   if (!text || !text.trim()) return text;
   const extra = String(cfg.extraWords || '').split(/[,\n]/).map(x => x.trim().toLowerCase()).filter(Boolean);
-  const out = regions(text).map(ch => ch.prot ? ch.t : ch.t.split('\n').map(l => formatLine(l, cfg, extra)).join('\n')).join('');
-  return strip(out) === strip(text) ? out : text; // safety: only * and " may be added
+  const base = cfg.contractions ? contract(text) : text;
+  const out = regions(base).map(ch => ch.prot ? ch.t : ch.t.split('\n').map(l => formatLine(l, cfg, extra)).join('\n')).join('');
+  return strip(out) === strip(base) ? out : base; // safety: wrapping may only add * and "
 }
 
 /* ======================= EXTENSION GLUE ======================= */
@@ -193,30 +225,23 @@ export function setup(ctx) {
   };
 
   /* ---- autoclose ---- */
-  const write = (el, text) => {
-    let ok = false;
-    try { ok = text === '' ? document.execCommand('delete') : document.execCommand('insertText', false, text); } catch { ok = false; }
-    if (ok) return;
-    const s = el.selectionStart, e = el.selectionEnd;
-    setValue(el, el.value.slice(0, s) + text + el.value.slice(e));
-    el.setSelectionRange(s + text.length, s + text.length);
-  };
-  const apply = (el, p) => {
-    if (p.text === '' && p.from === p.to) { el.setSelectionRange(p.caret, p.caret); return; }
-    el.setSelectionRange(p.from, p.to);
-    write(el, p.text);
-    if (p.selStart != null) el.setSelectionRange(p.selStart, p.selEnd); else el.setSelectionRange(p.caret, p.caret);
-  };
+  // Never block the keystroke: mobile keyboards can ignore or undo that, which makes the pair blink.
+  let pre = null;
+  const usable = el => S.autoClose && el instanceof HTMLTextAreaElement && !el.readOnly && !el.disabled;
   const onBeforeInput = e => {
     const el = e.target;
-    if (!S.autoClose || !(el instanceof HTMLTextAreaElement) || e.isComposing || el.readOnly || el.disabled) return;
-    let p = null;
-    if (e.inputType === 'insertText' && e.data && e.data.length === 1) p = plan(el.value, el.selectionStart, el.selectionEnd, e.data);
-    else if (e.inputType === 'deleteContentBackward') p = planBackspace(el.value, el.selectionStart, el.selectionEnd);
-    if (!p) return;
-    e.preventDefault(); apply(el, p);
+    pre = usable(el) ? { el, v: el.value, s: el.selectionStart, e: el.selectionEnd } : null;
+  };
+  const onInput = e => {
+    const snap = pre; pre = null;
+    if (!snap || snap.el !== e.target || !/^(insertText|insertCompositionText|deleteContentBackward)$/.test(e.inputType)) return;
+    const fix = afterInput(snap, snap.el.value);
+    if (!fix) return;
+    if (fix.value !== snap.el.value) setValue(snap.el, fix.value);
+    snap.el.setSelectionRange(fix.start, fix.end);
   };
   document.addEventListener('beforeinput', onBeforeInput, true);
+  document.addEventListener('input', onInput, true);
 
   /* ---- format my message on send ---- */
   const composerEl = () => [...document.querySelectorAll('textarea')]
@@ -304,7 +329,7 @@ export function setup(ctx) {
 .rpf button{font:inherit;padding:12px;border-radius:10px;border:1px solid var(--lumiverse-border,#444);background:var(--lumiverse-fill-subtle,#222);color:inherit;cursor:pointer}`;
   document.head.append(css);
 
-  let back = null, openedAt = 0;
+  let back = null, downOnBack = false;
   function buildBox() {
     const box = document.createElement('div'); box.className = 'rpf';
     const row = (title, hint, control) => { const l = document.createElement('label'); const d = document.createElement('div'); d.textContent = title; if (hint) { const sm = document.createElement('small'); sm.textContent = hint; d.append(sm); } l.append(d, control); box.append(l); };
@@ -320,6 +345,7 @@ export function setup(ctx) {
     sel.value = S.perspective; sel.onchange = () => { S.perspective = sel.value; saveSettings(S); };
     row('Narration perspective', 'Helps tell narration from dialogue.', sel);
     row('Split speech and "said X"', '"I love you, he said" becomes two parts.', sw('splitSaid'));
+    row('Use contractions', '"I am" becomes "I\'m". This changes your words.', sw('contractions'));
     const ex = document.createElement('input'); ex.type = 'text'; ex.placeholder = 'word1, word2'; ex.value = S.extraWords;
     ex.onchange = () => { S.extraWords = ex.value; saveSettings(S); };
     row('Extra non-English words', 'Comma separated, always treated as dialogue.', ex);
@@ -331,10 +357,10 @@ export function setup(ctx) {
   function closeSettings() { if (back) back.style.display = 'none'; }
   function openSettings() {
     if (back && back.style.display === 'block') return;
-    openedAt = Date.now();
     if (!back) {
       back = document.createElement('div'); back.className = 'rpf-back';
-      back.addEventListener('click', e => { if (e.target === back && Date.now() - openedAt > 450) closeSettings(); });
+      back.addEventListener('pointerdown', e => { downOnBack = e.target === back; });
+      back.addEventListener('click', e => { if (downOnBack && e.target === back) closeSettings(); downOnBack = false; });
       const sheet = document.createElement('div'); sheet.className = 'rpf-sheet';
       const head = document.createElement('div'); head.className = 'rpf-head'; head.append('RP Formatter & Autoclose');
       const x = document.createElement('button'); x.type = 'button'; x.textContent = '✕'; x.onclick = closeSettings; head.append(x);
@@ -370,6 +396,7 @@ export function setup(ctx) {
   console.log('[RPFormatter] loaded');
   return () => {
     document.removeEventListener('beforeinput', onBeforeInput, true);
+    document.removeEventListener('input', onInput, true);
     document.removeEventListener('keydown', onKey, true);
     document.removeEventListener('click', onClick, true);
     clearInterval(poll);
