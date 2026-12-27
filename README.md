@@ -3,7 +3,7 @@
 Frontend-only Spindle extension. Needs no permissions. Settings live in the **RP Formatter** drawer tab.
 
 ## Formatting
-Wraps narration in `*...*` and dialogue in `"..."`. It only ever **adds** `*` and `"`. It never rewrites your words (a built-in check cancels the change if anything else would differ).
+Wraps narration in `*...*` and dialogue in `"..."`. It only ever **adds** `*` and `"`. Unless you turn on contractions, it never rewrites your words (a built-in check cancels the change if anything else would differ).
 Left untouched: code blocks, inline code, HTML, `[brackets]`, `((OOC))`, links, list/heading lines, and anything already inside `*...*`, `**...**`, `"..."`. Running it twice changes nothing.
 
 Examples (third person):
@@ -20,6 +20,7 @@ Examples (third person):
 | Auto-close | `*` `**` `***` `~~` `` ` `` `"` `'` `(` `[` `{` `{{` |
 | Narration perspective | Third / second / first person |
 | Split speech and "said X" | Separates the speech tag from the quote |
+| Use contractions | Off by default. "I am" becomes "I'm", "do not" becomes "don't" |
 | Extra non-English words | Comma list, always treated as dialogue |
 | Format last message | Button: formats the newest message right now |
 
